@@ -6,14 +6,15 @@ Run from this folder with:
 Install the Excel package first if needed:
     python3 -m pip install openpyxl
 
-This script reads COMP.xlsx and creates Payroll_Output.xlsx. Its payment status
-and reference are simulated for lesson purposes; it does not send money.
+This script reads COMP.xlsx and creates Payroll_Output.xlsx. Payment statuses
+and references are simulated; it does not send money.
 """
 
 from datetime import datetime
 from pathlib import Path
 import random
 from openpyxl import load_workbook
+from openpyxl.styles import Font, PatternFill
 
 
 # These are the rates from the example code. They are assumptions, not values
@@ -119,11 +120,40 @@ def automate_payroll():
         sheet.cell(row=row_number, column=output_columns["Payment Date"]).value = datetime.now().strftime("%Y-%m-%d %H:%M")
         sheet.cell(row=row_number, column=output_columns["Payment Reference"]).value = reference
 
+    # Add a summary tab with payroll totals and a check against the source TOTAL.
+    if "Payroll Summary" in workbook.sheetnames:
+        del workbook["Payroll Summary"]
+    summary = workbook.create_sheet("Payroll Summary")
+    total_salary = sum(float(sheet.cell(row=r, column=salary_column).value or 0) for r, _, _ in employee_rows)
+    total_net = sum(net for _, _, net in employee_rows)
+    summary.append(["Payroll Summary", "Value"])
+    summary.append(["Generated at", datetime.now().strftime("%Y-%m-%d %H:%M")])
+    summary.append(["Employees processed", len(employee_rows)])
+    summary.append(["Total salary", round(total_salary, 2)])
+    summary.append(["Tax total", round(total_salary * TAX_RATE, 2)])
+    summary.append(["Pension total", round(total_salary * PENSION_RATE, 2)])
+    summary.append(["NI deduction total", round(total_salary * NI_RATE, 2)])
+    summary.append(["Total deductions", round(total_salary * (TAX_RATE + PENSION_RATE + NI_RATE), 2)])
+    summary.append(["Calculated net payroll", round(total_net, 2)])
+    summary.append(["Payment status", "Simulated only; no money was transferred"])
+    if "TOTAL" in headings:
+        source_total = sum(float(sheet.cell(row=r, column=headings["TOTAL"]).value or 0) for r, _, _ in employee_rows)
+        summary.append(["Source TOTAL", round(source_total, 2)])
+        summary.append(["Calculated net less source TOTAL", round(total_net - source_total, 2)])
+        summary.append(["Review note", "Example rates are 20% tax, 5% pension, and 2% NI; source TOTAL uses a different result."])
+    for cell in summary[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="244062")
+    summary.column_dimensions["A"].width = 42
+    summary.column_dimensions["B"].width = 75
+
     # Save a separate copy so the original COMP.xlsx remains unchanged.
     workbook.save(OUTPUT_FILE)
     print("Payroll calculations completed.")
     print(f"Output saved as: {OUTPUT_FILE.resolve()}")
     print("The original NET PAY and TOTAL columns were left unchanged.")
+    for row_number, employee_id, net_pay in employee_rows:
+        print(f"Employee ID {employee_id}: salary £{net_pay:.2f} marked as sent (simulated).")
     print("Salary status marked as sent (simulated); no money was transferred.")
 
 
