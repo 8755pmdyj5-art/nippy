@@ -6,11 +6,13 @@ Run from this folder with:
 Install the Excel package first if needed:
     python3 -m pip install openpyxl
 
-This script reads COMP.xlsx and creates Payroll_Output.xlsx. It does not edit
-the original workbook or send money to employees.
+This script reads COMP.xlsx and creates Payroll_Output.xlsx. Its payment status
+and reference are simulated for lesson purposes; it does not send money.
 """
 
+from datetime import datetime
 from pathlib import Path
+import random
 from openpyxl import load_workbook
 
 
@@ -66,6 +68,9 @@ def automate_payroll():
         "NI Deduction",
         "Calculated Total Deductions",
         "Calculated Net Pay",
+        "Payment Status",
+        "Payment Date",
+        "Payment Reference",
     ]
 
     # Reuse these columns if the script is run again, avoiding duplicate fields.
@@ -81,6 +86,7 @@ def automate_payroll():
             output_columns[heading] = next_column
 
     # Calculate payroll for each row that has a salary.
+    employee_rows = []
     for row_number in range(2, sheet.max_row + 1):
         salary_value = sheet.cell(row=row_number, column=salary_column).value
         if salary_value in (None, ""):
@@ -97,17 +103,28 @@ def automate_payroll():
         tax, pension, ni_deduction, total_deductions, net_pay = calculate_payroll(salary)
         values = [tax, pension, ni_deduction, total_deductions, net_pay]
 
-        for heading, value in zip(new_headings, values):
+        for heading, value in zip(new_headings[:5], values):
             cell = sheet.cell(row=row_number, column=output_columns[heading])
             cell.value = value
             cell.number_format = '£#,##0.00;[Red](£#,##0.00)'
+
+        employee_id_column = headings.get("EMPLOYEE ID")
+        employee_id = sheet.cell(row=row_number, column=employee_id_column).value if employee_id_column else f"row {row_number}"
+        employee_rows.append((row_number, str(employee_id), net_pay))
+
+    # Lesson-only simulation: create a fake transfer reference for each row.
+    for row_number, employee_id, net_pay in employee_rows:
+        reference = f"SIM-{random.randint(1000000000, 9999999999)}"
+        sheet.cell(row=row_number, column=output_columns["Payment Status"]).value = f"Salary sent to employee ID {employee_id} (simulated)"
+        sheet.cell(row=row_number, column=output_columns["Payment Date"]).value = datetime.now().strftime("%Y-%m-%d %H:%M")
+        sheet.cell(row=row_number, column=output_columns["Payment Reference"]).value = reference
 
     # Save a separate copy so the original COMP.xlsx remains unchanged.
     workbook.save(OUTPUT_FILE)
     print("Payroll calculations completed.")
     print(f"Output saved as: {OUTPUT_FILE.resolve()}")
     print("The original NET PAY and TOTAL columns were left unchanged.")
-    print("No payments were sent.")
+    print("Salary status marked as sent (simulated); no money was transferred.")
 
 
 if __name__ == "__main__":
