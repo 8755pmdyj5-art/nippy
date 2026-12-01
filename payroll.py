@@ -1,76 +1,117 @@
-from python import COMP.xlsx
+"""Calculate tax, pension, NI, deductions, and net pay from COMP.xlsx.
 
-# -----------------------------
-# Payroll Settings
-# -----------------------------
-TAX_RATE = 0.20          # 20%
-PENSION_RATE = 0.05      # 5%
-NI_RATE = 0.02           # 2%
+Run from this folder with:
+    python3 payroll_automation.py
 
-INPUT_FILE = "COMP.xlsx"
-OUTPUT_FILE = "Payroll_Output.xlsx"
+Install the Excel package first if needed:
+    python3 -m pip install openpyxl
+
+This script reads COMP.xlsx and creates Payroll_Output.xlsx. It does not edit
+the original workbook or send money to employees.
+"""
+
+from pathlib import Path
+from openpyxl import load_workbook
+
+
+# These are the rates from the example code. They are assumptions, not values
+# taken from COMP.xlsx. Change them to the rates approved for your payroll.
+TAX_RATE = 0.20
+PENSION_RATE = 0.05
+NI_RATE = 0.02
+
+# COMP.xlsx is in your home folder. Keep the output beside this script.
+SCRIPT_FOLDER = Path(__file__).resolve().parent
+INPUT_FILE = Path("/Users/kwameyoung/COMP.xlsx")
+OUTPUT_FILE = SCRIPT_FOLDER / "Payroll_Output.xlsx"
 
 
 def calculate_payroll(salary):
-    """
-    Returns payroll calculations.
-    """
-    tax = salary * TAX_RATE
-    pension = salary * PENSION_RATE
-    ni = salary * NI_RATE
+    """Return deductions and net pay for one salary."""
+    tax = round(salary * TAX_RATE, 2)
+    pension = round(salary * PENSION_RATE, 2)
+    ni_deduction = round(salary * NI_RATE, 2)
 
-    total_deductions = tax + pension + ni
-    net_pay = salary - total_deductions
+    total_deductions = round(tax + pension + ni_deduction, 2)
+    net_pay = round(salary - total_deductions, 2)
 
-    return {
-        "tax": tax,
-        "pension": pension,
-        "ni": ni,
-        "deductions": total_deductions,
-        "net_pay": net_pay
-    }
+    return tax, pension, ni_deduction, total_deductions, net_pay
 
 
 def automate_payroll():
+    """Read employees, calculate payroll, and save a new workbook."""
+    if not INPUT_FILE.exists():
+        raise FileNotFoundError(f"Could not find the input workbook: {INPUT_FILE}")
 
     workbook = load_workbook(INPUT_FILE)
     sheet = workbook.active
 
-    # Add new headings if they don't exist
-    new_columns = [
+    # Find the salary column by its heading instead of assuming column D.
+    headings = {}
+    for column in range(1, sheet.max_column + 1):
+        heading = sheet.cell(row=1, column=column).value
+        if heading is not None:
+            headings[str(heading).strip().upper()] = column
+
+    if "SALARY" not in headings:
+        raise ValueError("The workbook must have a SALARY heading in row 1.")
+
+    salary_column = headings["SALARY"]
+
+    # The source workbook already has NET PAY and TOTAL columns. Keep those
+    # values unchanged and use a distinct heading for this new calculation.
+    new_headings = [
         "Tax",
         "Pension",
         "NI Deduction",
-        "Total Deductions",
-        "Net Pay"
+        "Calculated Total Deductions",
+        "Calculated Net Pay",
     ]
 
-    start_column = sheet.max_column + 1
+    # Reuse these columns if the script is run again, avoiding duplicate fields.
+    output_columns = {}
+    for heading in new_headings:
+        normalized = heading.upper()
+        if normalized in headings:
+            output_columns[heading] = headings[normalized]
+        else:
+            next_column = sheet.max_column + 1
+            sheet.cell(row=1, column=next_column).value = heading
+            headings[normalized] = next_column
+            output_columns[heading] = next_column
 
-    for i, heading in enumerate(new_columns):
-        sheet.cell(row=1, column=start_column + i).value = heading
-
-    # Process every employee
-    for row in range(2, sheet.max_row + 1):
-
-        salary = sheet.cell(row=row, column=4).value
-
-        if salary is None:
+    # Calculate payroll for each row that has a salary.
+    for row_number in range(2, sheet.max_row + 1):
+        salary_value = sheet.cell(row=row_number, column=salary_column).value
+        if salary_value in (None, ""):
             continue
 
-        payroll = calculate_payroll(float(salary))
+        try:
+            salary = float(salary_value)
+        except (TypeError, ValueError):
+            raise ValueError(f"Salary in row {row_number} is not a number: {salary_value!r}")
 
-        sheet.cell(row=row, column=start_column).value = payroll["tax"]
-        sheet.cell(row=row, column=start_column + 1).value = payroll["pension"]
-        sheet.cell(row=row, column=start_column + 2).value = payroll["ni"]
-        sheet.cell(row=row, column=start_column + 3).value = payroll["deductions"]
-        sheet.cell(row=row, column=start_column + 4).value = payroll["net_pay"]
+        if salary < 0:
+            raise ValueError(f"Salary in row {row_number} cannot be negative.")
 
+        tax, pension, ni_deduction, total_deductions, net_pay = calculate_payroll(salary)
+        values = [tax, pension, ni_deduction, total_deductions, net_pay]
+
+        for heading, value in zip(new_headings, values):
+            cell = sheet.cell(row=row_number, column=output_columns[heading])
+            cell.value = value
+            cell.number_format = '£#,##0.00;[Red](£#,##0.00)'
+
+    # Save a separate copy so the original COMP.xlsx remains unchanged.
     workbook.save(OUTPUT_FILE)
-
-    print("Payroll completed successfully.")
-    print(f"Output saved as {OUTPUT_FILE}")
+    print("Payroll calculations completed.")
+    print(f"Output saved as: {OUTPUT_FILE.resolve()}")
+    print("The original NET PAY and TOTAL columns were left unchanged.")
+    print("No payments were sent.")
 
 
 if __name__ == "__main__":
-    automate_payroll()
+    try:
+        automate_payroll()
+    except (FileNotFoundError, PermissionError, ValueError) as error:
+        print(f"Payroll stopped: {error}")
