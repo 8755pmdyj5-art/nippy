@@ -1,7 +1,7 @@
 """Calculate example payroll amounts from COMP.xlsx.
 
 Run this file with: python3 payroll.py
-The script can use openpyxl installed in the local .venv folder.
+The script uses packages installed in the local .venv314 folder.
 
 Payment records are simulations only. This script does not send money.
 """
@@ -14,12 +14,16 @@ import sys
 
 # Let the uv-managed Python command reuse packages from this script's .venv.
 SCRIPT_FOLDER = Path(__file__).resolve().parent
-venv_library = SCRIPT_FOLDER / ".venv" / "lib"
+venv_library = SCRIPT_FOLDER / ".venv314" / "lib"
 for local_packages in venv_library.glob("python*/site-packages"):
     sys.path.insert(0, str(local_packages))
 
 from openpyxl import load_workbook
 from openpyxl.styles import Font, PatternFill
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
 
 
 # Example rates from the supplied code. Confirm these before real payroll use.
@@ -30,6 +34,7 @@ NI_RATE = 0.02
 SCRIPT_FOLDER = Path(__file__).resolve().parent
 INPUT_FILE = Path("/Users/kwameyoung/COMP.xlsx")
 OUTPUT_FILE = SCRIPT_FOLDER / "Payroll_Output.xlsx"
+PAYSLIP_FOLDER = SCRIPT_FOLDER / "Payslips"
 
 
 def calculate_payroll(salary):
@@ -40,6 +45,82 @@ def calculate_payroll(salary):
     total_deductions = round(tax + pension + ni_deduction, 2)
     net_pay = round(salary - total_deductions, 2)
     return tax, pension, ni_deduction, total_deductions, net_pay
+
+
+def create_payslip(employee, run_time):
+    """Create one PDF payslip for an employee."""
+    PAYSLIP_FOLDER.mkdir(exist_ok=True)
+    safe_id = "".join(char if char.isalnum() or char in "-_" else "_" for char in employee["employee_id"])
+    if not safe_id:
+        safe_id = "employee"
+    pdf_path = PAYSLIP_FOLDER / f"Payslip_{safe_id}.pdf"
+
+    document = SimpleDocTemplate(
+        str(pdf_path), pagesize=A4,
+        rightMargin=48, leftMargin=48, topMargin=48, bottomMargin=48,
+    )
+    styles = getSampleStyleSheet()
+    content = [
+        Paragraph("Employee Payslip", styles["Title"]),
+        Spacer(1, 12),
+    ]
+
+    employee_info = [
+        ["Employee ID", employee["employee_id"]],
+        ["NI", employee.get("ni", "")],
+        ["Pay date", run_time],
+    ]
+    info_table = Table(employee_info, colWidths=[120, 350])
+    info_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#EAF0F6")),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#C7D0D9")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("PADDING", (0, 0), (-1, -1), 8),
+    ]))
+    content.extend([info_table, Spacer(1, 18)])
+
+    pay_items = [
+        ["Pay item", "Amount"],
+        ["Gross salary", f"£{employee['salary']:,.2f}"],
+        ["Tax", f"-£{employee['tax']:,.2f}"],
+        ["Pension", f"-£{employee['pension']:,.2f}"],
+        ["NI deduction", f"-£{employee['ni_deduction']:,.2f}"],
+        ["Total deductions", f"-£{employee['deductions']:,.2f}"],
+        ["Net pay", f"£{employee['net_pay']:,.2f}"],
+    ]
+    pay_table = Table(pay_items, colWidths=[350, 120])
+    pay_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#244062")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
+        ("ALIGN", (1, 1), (1, -1), "RIGHT"),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#C7D0D9")),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#EAF0F6")),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+        ("PADDING", (0, 0), (-1, -1), 8),
+    ]))
+    content.extend([pay_table, Spacer(1, 18)])
+
+    payment_info = [
+        ["Payment status", employee["payment_status"]],
+        ["Payment reference", employee["payment_reference"]],
+    ]
+    payment_table = Table(payment_info, colWidths=[120, 350])
+    payment_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#EAF0F6")),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#C7D0D9")),
+        ("PADDING", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    content.extend([
+        payment_table,
+        Spacer(1, 12),
+        Paragraph("Payment information is simulated. No money was transferred.", styles["Normal"]),
+    ])
+    document.build(content)
+    return pdf_path
 
 
 def automate_payroll():
@@ -135,10 +216,11 @@ def automate_payroll():
             "salary": salary,
             "tax": tax,
             "pension": pension,
-            "ni": ni_deduction,
             "deductions": deductions,
             "net_pay": net_pay,
             "source_total": source_total,
+            "ni_number": str(sheet.cell(row=row_number, column=headings["NI"]).value or "") if "NI" in headings else "",
+            "ni_deduction": ni_deduction,
         })
 
     if not employee_rows:
@@ -155,11 +237,16 @@ def automate_payroll():
 
         row = employee["row"]
         employee_id = employee["employee_id"]
-        sheet.cell(row=row, column=output_columns["Payment Status"]).value = (
-            f"Salary sent to employee ID {employee_id} (simulated)"
-        )
+        employee["payment_status"] = f"Salary sent to employee ID {employee_id} (simulated)"
+        employee["payment_date"] = run_time
+        employee["payment_reference"] = reference
+        employee["ni"] = employee["ni_number"]
+        sheet.cell(row=row, column=output_columns["Payment Status"]).value = employee["payment_status"]
         sheet.cell(row=row, column=output_columns["Payment Date"]).value = run_time
         sheet.cell(row=row, column=output_columns["Payment Reference"]).value = reference
+
+    # Create a separate payslip PDF for each employee ID.
+    payslip_files = [create_payslip(employee, run_time) for employee in employee_rows]
 
     # Summary totals add the rounded employee-level amounts shown on the payroll sheet.
     if "Payroll Summary" in workbook.sheetnames:
@@ -172,7 +259,7 @@ def automate_payroll():
         ("Total salary", round(sum(e["salary"] for e in employee_rows), 2)),
         ("Tax total", round(sum(e["tax"] for e in employee_rows), 2)),
         ("Pension total", round(sum(e["pension"] for e in employee_rows), 2)),
-        ("NI deduction total", round(sum(e["ni"] for e in employee_rows), 2)),
+        ("NI deduction total", round(sum(e["ni_deduction"] for e in employee_rows), 2)),
         ("Total deductions", round(sum(e["deductions"] for e in employee_rows), 2)),
         ("Calculated net payroll", round(sum(e["net_pay"] for e in employee_rows), 2)),
         ("Tax rate assumption", f"{TAX_RATE:.0%}"),
@@ -213,6 +300,7 @@ def automate_payroll():
     workbook.save(OUTPUT_FILE)
     print("Payroll calculations completed.")
     print(f"Output saved as: {OUTPUT_FILE}")
+    print(f"Created {len(payslip_files)} payslip PDF(s) in: {PAYSLIP_FOLDER}")
     print("The original NET PAY and TOTAL columns were left unchanged.")
     print("Payment statuses and references are simulated; no money was transferred.")
 
